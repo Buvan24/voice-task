@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DailyFlow</title>
+<meta name="claude:search" content="DailyFlow is a daily task manager. Paste task JSON or add tasks, tick them off, and view history on a green activity calendar with a streak. A clean to-do list and habit-style productivity tracker.">
+<style>
+:root{--bg:#f7f9f7;--card:#fff;--text:#17211a;--line:#d5ded7;--green:#176b35;--on:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111813;--card:#18221b;--text:#e7efe9;--line:#304036;--green:#6fd68a;--on:#06210e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#111813;--card:#18221b;--text:#e7efe9;--line:#304036;--green:#6fd68a;--on:#06210e;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:16px 16px 90px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0}
+button,input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+input:not([type=checkbox]),textarea,select{width:100%;box-sizing:border-box;margin:4px 0}
+.main,nav .sel{background:var(--green);color:var(--on)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line)}
+nav button{flex:1}
+.row{display:flex;gap:8px;align-items:center}.row>b{flex:1}
+progress{width:100%;accent-color:var(--green)}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.year{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,14px);grid-auto-columns:14px;gap:3px;overflow-x:auto}
+.cell{aspect-ratio:1;padding:0;border-radius:4px;background:#8883}
+.l1{background:#b7e4b0;color:#000}.l2{background:#6bbf73;color:#000}.l3{background:#1b6e34;color:#fff}.l4{background:#00d95f;color:#000}
+.pick{outline:2px solid var(--text)}
+#msg{color:var(--green);font-weight:600}
+</style></head><body><main></main><nav></nav>
+<script>
+const $=s=>document.querySelector(s);
+const iso=d=>new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+const at=s=>new Date(s+'T12:00');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+let tasks=[],tab='import',day=iso(new Date()),month=at(day),year=false,edit=null,msg='',draft='';
+try{tasks=JSON.parse(localStorage.getItem('dailyflow'))||[]}catch(e){}
+function save(){try{localStorage.setItem('dailyflow',JSON.stringify(tasks))}catch(e){msg='This browser could not save your data.'}}
+const prompt_=()=>`Turn our conversation into my task list for DailyFlow. Today is ${iso(new Date())}. Include every task I mentioned, keeping my names and descriptions, each with a category. Use 24-hour HH:mm times. Never invent a time: use null. Reply with only JSON:
+{"date":"YYYY-MM-DD","tasks":[{"title":"","category":"","description":"","start_time":null,"end_time":null,"alarm":false,"status":"pending"}]}
+If a task is for another day, add "date" inside that task.`;
+function clean(o,date){
+  const t={title:String(o.title||'').trim(),category:o.category||'',description:o.description||'',date:o.date||date,start:o.start_time||'',end:o.end_time||'',alarm:!!o.alarm,
+    status:/^completed$/i.test(o.status)?'Completed':/progress/i.test(o.status)?'In Progress':'Pending'};
+  if(!t.title)throw Error('a title is missing');
+  if(!/^\d{4}-\d\d-\d\d$/.test(t.date)||isNaN(at(t.date))||iso(at(t.date))!==t.date)throw Error('date must be a real YYYY-MM-DD date');
+  for(const v of [t.start,t.end])if(v&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))throw Error('time must be HH:mm: '+v);
+  return t;
+}
+const key=t=>[t.date,t.title,t.start,t.end].join('|');
+function importJson(){
+  try{
+    const j=JSON.parse(draft.slice(draft.indexOf('{'),draft.lastIndexOf('}')+1));
+    if(!j.tasks?.length)throw Error('no tasks found');
+    const list=j.tasks.map((o,i)=>{try{return clean(o,j.date)}catch(e){throw Error('Task '+(i+1)+': '+e.message)}});
+    let n=0;for(const t of list)if(!tasks.some(x=>key(x)===key(t))){tasks.push({...t,id:Date.now()+'-'+n});n++}
+    msg=`Imported ${n}, skipped ${list.length-n} duplicates.`;day=list[0].date;month=at(day);tab='tasks';draft='';save();
+  }catch(e){msg='Import failed. '+e.message}
+  render();
+}
+const of=d=>tasks.filter(t=>t.date===d);
+const level=d=>{const l=of(d),p=l.length?l.filter(t=>t.status==='Completed').length/l.length:0;return !p?0:p<.34?1:p<.67?2:p<1?3:4};
+function list(){
+  const l=of(day).sort((a,b)=>(a.start||'99').localeCompare(b.start||'99')),n=l.filter(t=>t.status==='Completed').length,p=l.length?Math.round(n*100/l.length):0;
+  return `<p>${l.length} total, ${n} completed, ${l.length-n} remaining, ${p}% progress</p><progress max="100" value="${p}"></progress>`+
+  (l.map(t=>`<div class="card row" style="align-items:start"><input type="checkbox" aria-label="Completed" data-c="${t.id}" ${t.status==='Completed'?'checked':''}><b>${esc(t.title)}<br><small style="font-weight:400">${esc([t.category,t.status,t.start&&'starts '+t.start,t.end&&'ends '+t.end].filter(Boolean).join(', '))}<br>${esc(t.description)}</small></b><button data-a="edit" data-v="${t.id}">Edit</button></div>`).join('')||'<p>No tasks for this day. Import or add one.</p>');
+}
+function form(){
+  const t=edit,f=(k,label,type='text')=>`<label>${label}<input id="f_${k}" type="${type}" value="${esc(t[k]||'')}"></label>`;
+  return `<div class="card">${f('title','Title')}${f('category','Category')}${f('description','Description')}${f('date','Date','date')}${f('start','Start time','time')}${f('end','End time','time')}<label>Status<select id="f_status">${['Pending','In Progress','Completed'].map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select></label>
+  <div class="row"><button class="main" data-a="save">Save</button><button data-a="cancel">Cancel</button>${t.id?`<button data-a="del">${t.sure?'Confirm delete':'Delete'}</button>`:''}</div></div>`;
+}
+function calendar(){
+  const y=month.getFullYear(),m=month.getMonth();
+  const from=new Date(y,year?0:m,1,12),to=new Date(year?y+1:y,year?0:m+1,0,12);
+  let cells='<span></span>'.repeat((from.getDay()+6)%7);
+  for(const d=new Date(from);d<=to;d.setDate(d.getDate()+1)){const s=iso(d);cells+=`<button class="cell l${level(s)} ${s===day?'pick':''}" data-a="day" data-v="${s}" aria-label="${s}">${year?'':d.getDate()}</button>`}
+  const done=d=>of(iso(d)).some(t=>t.status==='Completed');let d=at(iso(new Date())),streak=0;
+  if(!done(d))d.setDate(d.getDate()-1);while(done(d)){streak++;d.setDate(d.getDate()-1)}
+  return `<h2>Activity streak: ${streak} days</h2><div class="row"><button data-a="move" data-v="-1" aria-label="Previous">&lt;</button><b>${year?y:month.toLocaleString('en',{month:'long',year:'numeric'})}</b><button data-a="move" data-v="1" aria-label="Next">&gt;</button><button data-a="year">${year?'Month':'Year'}</button></div>
+  ${year?'':'<div class="grid">'+'Mon Tue Wed Thu Fri Sat Sun'.split(' ').map(x=>`<small>${x}</small>`).join('')+'</div>'}<div class="${year?'year':'grid'}">${cells}</div><h3>${day}</h3>${list()}`;
+}
+function render(){
+  let h=`<p id="msg" role="status">${esc(msg)}</p>`;
+  if(edit)h+=form();
+  else if(tab==='import')h+=`<h1>DailyFlow</h1><p>Copy the instructions below and paste them into ChatGPT. Start a voice conversation and explain all your daily plans. When you finish speaking, ask ChatGPT to generate your tasks in the required JSON format. Copy that JSON and paste it into the import field below.</p><button data-a="copy">Copy ChatGPT instructions</button><textarea id="json" rows="9" placeholder="Paste your ChatGPT-generated task JSON here...">${esc(draft)}</textarea><button class="main" data-a="import">Import Tasks</button><p><small>This web version has no alarms or notifications. Your tasks stay in this browser; clearing its data erases them.</small></p>`;
+  else if(tab==='tasks')h+=`<div class="row"><button data-a="step" data-v="-1" aria-label="Previous day">&lt;</button><b>${day}</b><button data-a="step" data-v="1" aria-label="Next day">&gt;</button><button data-a="add">Add task</button></div>${list()}`;
+  else h+=calendar();
+  $('main').innerHTML=h;
+  $('nav').innerHTML=['import','tasks','calendar'].map(x=>`<button class="${x===tab?'sel':''}" data-a="tab" data-v="${x}">${x[0].toUpperCase()+x.slice(1)}</button>`).join('');
+}
+document.addEventListener('input',e=>{if(e.target.id==='json')draft=e.target.value});
+document.addEventListener('change',e=>{const t=tasks.find(x=>x.id===e.target.dataset.c);if(t){t.status=e.target.checked?'Completed':'Pending';msg='';save();render()}});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
+  if(a==='import')return importJson();
+  if(a==='copy'){const fail=()=>{draft=prompt_();msg='Copying was blocked. Select and copy the text in the box.';render()};
+    try{navigator.clipboard.writeText(prompt_()).then(()=>{msg='Instructions copied.';render()},fail)}catch(x){fail()}return}
+  if(a==='save'){
+    const g=k=>$('#f_'+k).value;
+    const o={title:g('title'),category:g('category'),description:g('description'),date:g('date'),start_time:g('start'),end_time:g('end'),status:g('status'),alarm:edit.alarm};
+    try{const t={...clean(o),id:edit.id||String(Date.now())};
+      if(tasks.some(x=>x.id!==t.id&&key(x)===key(t)))throw Error('that task already exists');
+      tasks=tasks.filter(x=>x.id!==t.id).concat(t);edit=null;msg='Saved.';save()}
+    catch(x){$('#msg').textContent='Not saved: '+x.message;return}
+  }else{
+    msg='';
+    if(a==='tab'){tab=v;edit=null}
+    if(a==='add')edit={date:day,status:'Pending'};
+    if(a==='edit')edit={...tasks.find(x=>x.id===v)};
+    if(a==='cancel')edit=null;
+    if(a==='del'){if(edit.sure){tasks=tasks.filter(x=>x.id!==edit.id);edit=null;save()}else{edit.sure=true;b.textContent='Confirm delete';return}}
+    if(a==='day')day=v;
+    if(a==='year')year=!year;
+    if(a==='move')month=new Date(month.getFullYear()+(year?+v:0),month.getMonth()+(year?0:+v),1,12);
+    if(a==='step'){const d=at(day);d.setDate(d.getDate()+ +v);day=iso(d)}
+  }
+  render();
+});
+render();
+</script></body></html>
